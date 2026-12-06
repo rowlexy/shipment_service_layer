@@ -4,11 +4,12 @@ from service import ShipmentService
 from model import Shipment
 from exceptions import ShipmentNotFoundError, InvalidInitialStatusError, InvalidStatusError 
 from exceptions import InvalidStatusTransitionError, UnauthorizedCancellationError, DuplicateShipmentError
-
+from repository import ShipmentRepository
 if __name__ == "__main__":
     log_file = Path.cwd()/"shipment.log"
     configure_logging(log_file)
-    service = ShipmentService()
+    repository = ShipmentRepository()
+    service = ShipmentService(repository)
     shipment1 = Shipment(
         load_id="SHP001",
         customer_id="CUST001",

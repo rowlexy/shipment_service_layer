@@ -7,14 +7,14 @@ from exceptions import (
     UnauthorizedCancellationError,
     DuplicateShipmentError,
 )
+from repository import ShipmentRepository
 import logging
 
 logger = logging.getLogger(__name__)
 
-
 class ShipmentService:
-    def __init__(self):
-        self.loads_db = {}
+    def __init__(self, repository: ShipmentRepository):
+        # self.loads_db = {} # Remove
         self.status_updates = {
             "Ordered": ["Tendered", "Cancelled"],
             "Tendered": ["Booked", "Cancelled"],
@@ -25,6 +25,7 @@ class ShipmentService:
             "Delivered": [],
             "Cancelled": [],
         }
+        self.repository = repository
 
     def create_shipments(self, loads: Shipment) -> Shipment:
         logger.debug(
@@ -39,10 +40,10 @@ class ShipmentService:
             raise InvalidInitialStatusError(
                 f"{loads.status} status not permitted during order creation"
             )
-        if loads.load_id in self.loads_db:
+        if self.repository.exists(loads.load_id):
             logger.warning("%s already exists", loads.load_id)
             raise DuplicateShipmentError(f"{loads.load_id} already exist")
-        self.loads_db[loads.load_id] = loads
+        self.repository.add(loads)
         logger.info(
             "Load %s successfully created for customer %s",
             loads.load_id,
@@ -135,3 +136,6 @@ class ShipmentService:
             load.status,
         )
         return load
+if __name__ == "__main__":
+    service = ShipmentService()
+    print(service)
