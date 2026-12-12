@@ -53,10 +53,10 @@ class ShipmentService:
 
     def get_shipment(self, load_id: str) -> Shipment:
         logger.debug("Retrieving %s", load_id)
-        if not load_id in self.loads_db.keys():
+        load = self.repository.get(load_id)
+        if load is None:
             logger.warning("Load %s does not exist", load_id)
             raise ShipmentNotFoundError(f"Load {load_id} does not exist")
-        load = self.loads_db[load_id]
         return load
 
     def update_shipment(self, load_id: str, new_status: str) -> Shipment:
@@ -81,6 +81,7 @@ class ShipmentService:
             )
         previous_status = loads.status
         loads.status = new_status
+        self.repository.update(loads)
         logger.info(
             "Load %s successfully updated from %s to %s ",
             load_id,
@@ -91,24 +92,22 @@ class ShipmentService:
 
     def get_all_shipments(self) -> list[Shipment]:
         logger.debug("Retrieving all shipments")
-        loads = self.loads_db.values()
+        loads = self.repository.get_all()
         logger.debug("Number of shipments retrieved: %s", len(loads))
-        return list(loads)
+        return loads
 
     def get_shipment_by_status(self, status: str) -> list[Shipment]:
         if status not in self.status_updates:
             logger.warning("Status %s does not exist", status)
             raise InvalidStatusError("Load status does not exist")
-        loads = self.get_all_shipments()
-        output_loads = [load for load in loads if load.status == status]
-        logger.debug("Retrieving %s shipments by status: %s", len(output_loads), status)
-        return output_loads
+        loads = self.repository.get_by_status(status)
+        logger.debug("Retrieving %s shipments by status: %s", len(loads), status)
+        return loads
 
     def get_shipments_by_customer(self, customer: str) -> list[Shipment]:
-        loads = self.get_all_shipments()
-        customer_loads = [load for load in loads if load.customer_id == customer]
-        logger.debug("Retrieving %s shipment(s) for %s", len(customer_loads), customer)
-        return customer_loads
+        loads = self.repository.get_by_customer(customer)
+        logger.debug("Retrieving %s shipment(s) for %s", len(loads), customer)
+        return loads
 
     def cancel_shipment(self, load_id: str, user: str) -> Shipment:
         logger.debug("%s cancellation initiated by user: %s", load_id, user)
@@ -129,6 +128,7 @@ class ShipmentService:
             raise InvalidStatusTransitionError("Cancellation not permitted")
         previous_status = load.status
         load.status = "Cancelled"
+        self.repository.update(load)
         logger.info(
             "Load %s successfully updated from %s to %s",
             load_id,
@@ -136,6 +136,3 @@ class ShipmentService:
             load.status,
         )
         return load
-if __name__ == "__main__":
-    service = ShipmentService()
-    print(service)

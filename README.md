@@ -224,29 +224,52 @@ Generate the service coverage report:
 python -m pytest --cov=service --cov-report=term-missing
 ```
 
-### Latest reported coverage — December 3, 2026
+### Latest confirmed coverage — December 12, 2026
 
 ```text
-Name         Stmts   Miss  Cover   Missing
-------------------------------------------
-service.py      76      0   100%
-------------------------------------------
-TOTAL           76      0   100%
+Name            Stmts   Miss  Cover   Missing
+---------------------------------------------
+repository.py      35      0   100%
+service.py         76      0   100%
+---------------------------------------------
+TOTAL             111      0   100%
+
+60 passed
 ```
 
-The last explicitly confirmed passing test count was 46, before the final coverage test was added. The expected final count is 47; rerun the suite to confirm it.
+The latest regression test execution confirmed that all 60 automated tests passed:
 
-Test scenarios include successful service operations, custom exceptions, valid and invalid transitions, permitted and prohibited cancellations, cancellation bypass attempts, the complete shipment lifecycle, empty storage, unmatched filters and cancellation with inconsistent status data.
+- 47 service-layer tests.
+- 13 repository-layer tests.
+- Zero test failures.
+- 100% combined statement coverage across `service.py` and `repository.py`.
 
-100% statement coverage applies to `service.py` only. It does not establish complete branch coverage, security or absence of defects.
+Service test scenarios include successful service operations, custom exceptions, valid and invalid status transitions, permitted and prohibited cancellations, cancellation bypass attempts, the complete shipment lifecycle, empty storage, unmatched filters and cancellation with inconsistent status data.
+
+Repository test scenarios include shipment creation, duplicate rejection, retrieval, existence checks, filtering by status and customer, record updates, rejection of nonexistent record updates and defensive copying during addition, retrieval, bulk retrieval and updates.
+
+The repository refactoring preserves the existing shipment business rules while separating business logic from data storage and retrieval.
+
+Defensive copying prevents unintended modifications to stored shipment objects through references returned by public repository methods. Changes to stored records require explicit persistence through the repository.
+
+Regression testing was performed using:
+
+```bash
+python -m pytest -v --cov=service --cov=repository --cov-report=term-missing
+```
+
+100% statement coverage applies to `service.py` and `repository.py`. It does not establish complete branch coverage, security, concurrency safety or absence of defects.
 
 ## Current limitations
 
-- Storage is temporary and process-local; there is no database persistence.
-- Stored shipment objects are mutable and can be modified directly, bypassing service rules.
-- The internal-user role is a simulated string argument, not authenticated identity or production authorization.
-- Status validation is not fully centralized at model level; inconsistent current statuses may require additional defensive handling in update operations.
-- No HTTP API, concurrency guarantees or production deployment is implemented yet.
+- Storage remains temporary and process-local. Shipment records are lost when the application terminates.
+- PostgreSQL integration, database transactions, schema management and persistent storage have not yet been implemented.
+- Defensive copying protects stored shipment objects from unintended reference-based modifications through repository methods. However, the internal storage dictionary remains directly accessible.
+- The repository is a data-access component and does not independently enforce shipment lifecycle or authorization rules. Business operations should be performed through the service layer.
+- The internal-user role remains a simulated string argument rather than an authenticated identity or production authorization mechanism.
+- Status validation is not fully centralized at model level. Inconsistent current statuses may require additional defensive handling in update operations.
+- The service currently depends on a concrete repository implementation rather than a formal repository interface or protocol.
+- No HTTP API, concurrency guarantees, production authentication or deployment infrastructure has been implemented yet.
 
 ## Development roadmap
 
@@ -255,7 +278,7 @@ Test scenarios include successful service operations, custom exceptions, valid a
 - [x] Custom exceptions
 - [x] Centralized logging
 - [x] Automated service testing and statement coverage
-- [ ] Repository layer and dependency injection
+- [x] Repository layer and dependency injection
 - [ ] Persistent relational database integration
 - [ ] FastAPI endpoints and HTTP error mapping
 - [ ] Authentication and role-based authorization

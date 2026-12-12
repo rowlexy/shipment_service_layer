@@ -1,3 +1,4 @@
+import pytest
 from model import Shipment
 from exceptions import (
     DuplicateShipmentError,
@@ -8,13 +9,19 @@ from exceptions import (
     UnauthorizedCancellationError,
 )
 from service import ShipmentService
-import pytest
+from repository import ShipmentRepository
+
 
 # Instead of instantiating service across all functions, we can define a fixture function
 @pytest.fixture
-def service():
-    return ShipmentService()
+def repository():
+    return ShipmentRepository()
 
+@pytest.fixture
+def service(repository: ShipmentRepository):
+    return ShipmentService(repository)
+
+    
 # We can instantiate reusable standard fixture function
 @pytest.fixture
 def shipment():
@@ -49,13 +56,13 @@ def make_shipment():
 
     return factory
 
-def test_create_shipment(service, shipment):
+def test_create_shipment(service, repository, shipment):
     result = service.create_shipments(shipment)
     assert isinstance(result, Shipment)
     assert result.load_id == shipment.load_id
     assert result.customer_id == shipment.customer_id
     assert result.status == "Ordered"
-    assert result.load_id in service.loads_db
+    assert repository.get(shipment.load_id) == shipment
 
 def test_get_shipment(service, shipment):
     load = service.create_shipments(shipment)
@@ -150,7 +157,7 @@ def test_get_shipments_by_customer(service, make_shipment):
     assert load_18 not in customer_001
 
 
-def test_cancel_shipment(service, shipment):
+def test_cancel_shipment(service, repository, shipment):
     load_19 = service.create_shipments(shipment)
     cancel_load_19 = service.cancel_shipment(load_19.load_id, "internal")
     assert isinstance(cancel_load_19, Shipment)
@@ -159,39 +166,38 @@ def test_cancel_shipment(service, shipment):
     assert cancel_load_19.status == "Cancelled"
     retrieve_load_19 = service.get_shipment(cancel_load_19.load_id)
     assert retrieve_load_19.status == "Cancelled"
-    assert retrieve_load_19.load_id in service.loads_db
+    assert repository.exists(retrieve_load_19.load_id)
 
-
-def test_duplicate_shipment(service, shipment):
+def test_duplicate_shipment(service, repository, shipment):
     load_50 = service.create_shipments(shipment)
     with pytest.raises(DuplicateShipmentError):
         service.create_shipments(shipment)
-    assert len(service.loads_db) == 1
-    assert load_50.load_id in service.loads_db
+    assert len(repository.get_all()) == 1
+    assert repository.exists(load_50.load_id)
 
 
-def test_invalid_initial_status(service, make_shipment):
+def test_invalid_initial_status(service, repository, make_shipment):
     shipment_51 = make_shipment(
         "SHP051", "CUST051", origin="London", destination="Faulliet", weight=1800, status="Booked",
     )
     with pytest.raises(InvalidInitialStatusError):
         service.create_shipments(shipment_51)
-    assert service.loads_db == {}
-    assert shipment_51.load_id not in service.loads_db
+    assert repository.get_all() == []
+    assert not repository.exists(shipment_51.load_id)
 
 
-def test_shipment_not_found(service, make_shipment):
+def test_shipment_not_found(service, repository, make_shipment):
     shipment_52 = make_shipment(
         "SHP052", "CUST051", origin="Verrebroek", destination="Faulliet", weight=1800
     )
     load_52 = service.create_shipments(shipment_52)
     with pytest.raises(ShipmentNotFoundError):
         service.get_shipment("SHP999")
-    assert len(service.loads_db) == 1
-    assert load_52.load_id in service.loads_db
+    assert len(repository.get_all()) == 1
+    assert repository.exists(load_52.load_id)
 
 
-def test_invalid_status_transition(service, make_shipment):
+def test_invalid_status_transition(service, repository, make_shipment):
     shipment_53 = make_shipment(
         "SHP053", "CUST051", origin="Verrebroek", destination="Faulliet", weight=1800
     )
@@ -200,39 +206,37 @@ def test_invalid_status_transition(service, make_shipment):
         service.update_shipment(load_53.load_id, "Delivered")
     retrieve_load_53 = service.get_shipment(load_53.load_id)
     assert retrieve_load_53.status == "Ordered"
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
 
 
-def test_invalid_status(service, make_shipment):
+def test_invalid_status(service, repository, make_shipment):
     shipment_54 = make_shipment(
         "SHP054", "CUST054", origin="Paris", destination="Faulliet", weight=800
     )
     load_54 = service.create_shipments(shipment_54)
     with pytest.raises(InvalidStatusError):
         service.get_shipment_by_status("Sealed")
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
     assert load_54.status == "Ordered"
 
 
-def test_unauthorized_cancellation(service, shipment):
+def test_unauthorized_cancellation(service, repository, shipment):
     load_54 = service.create_shipments(shipment)
     with pytest.raises(UnauthorizedCancellationError):
         service.cancel_shipment(load_54.load_id, "external")
     get_load_54 = service.get_shipment(load_54.load_id)
     assert get_load_54.status == "Ordered"
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
 
     
 @pytest.mark.parametrize("weight", [500, 1500, 22000, 1])
-def test_create_shipment_with_weight(service, make_shipment, weight):
-    print(service.loads_db)
-    print(weight)
+def test_create_shipment_with_weight(service, make_shipment, repository, weight):
     shipment_99 = make_shipment("SHP099", "CUST099", origin="New York", destination="Florida", weight=weight)
     output = service.create_shipments(shipment_99)
     assert isinstance(output, Shipment)
     assert output.weight == weight
     assert output.status == "Ordered"
-    assert shipment_99.load_id in service.loads_db
+    assert repository.exists(shipment_99.load_id)
     
 @pytest.mark.parametrize(
     "current_status, new_status",
@@ -245,10 +249,11 @@ def test_create_shipment_with_weight(service, make_shipment, weight):
         ("Unloading", "Delivered")
     ]
 )
-def test_valid_status_transitions(service, make_shipment, current_status, new_status):
+def test_valid_status_transitions(service, repository, make_shipment, current_status, new_status):
     shipment_100 = make_shipment("SHP100", "CUST100", origin="Nice", destination="Paris", weight=900)
     test_load_100 = service.create_shipments(shipment_100)
     test_load_100.status = current_status
+    repository.update(test_load_100)
     update = service.update_shipment(shipment_100.load_id, new_status)
     assert isinstance(update, Shipment)
     assert update.load_id == shipment_100.load_id
@@ -268,18 +273,19 @@ def test_valid_status_transitions(service, make_shipment, current_status, new_st
         ("Delivered", "Ordered")
     ]
 )
-def test_invalid_status_transitions(service, make_shipment, current_status, new_status):
+def test_invalid_status_transitions(service, make_shipment, repository, current_status, new_status):
     shipment111 = make_shipment("SHP111", "CUST111", origin="Paris", destination="Milan")
     load111 = service.create_shipments(shipment111)
     load111.status = current_status
+    repository.update(load111)
     with pytest.raises(InvalidStatusTransitionError):
         service.update_shipment(load111.load_id, new_status)
     output = service.get_shipment(load111.load_id)
     assert output.status == current_status
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
     
 @pytest.mark.parametrize("current_status", ["Ordered", "Tendered", "Booked"])
-def test_valid_cancellations(service, make_shipment, current_status):
+def test_valid_cancellations(service, make_shipment, repository, current_status):
     shipment222 = make_shipment("SHP222", "CUST222", origin="Paris", destination="Amsterdam")
     load222 = service.create_shipments(shipment222)
     load222.status = current_status
@@ -289,22 +295,23 @@ def test_valid_cancellations(service, make_shipment, current_status):
     assert cancel222.load_id == retrieve222.load_id
     assert cancel222.status == "Cancelled"
     assert retrieve222.status == "Cancelled"
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
     
 @pytest.mark.parametrize("current_status", ["Loading", "Picked Up", "Unloading", "Cancelled", "Delivered"])
-def test_invalid_cancellations(service, make_shipment, current_status):
+def test_invalid_cancellations(service, make_shipment, repository, current_status):
     shipment151 = make_shipment("SHP151", "CUST151", origin="New Jersey", destination="Bogota", weight=1200)
     load151 = service.create_shipments(shipment151)
     load151.status = current_status
+    repository.update(load151)
     with pytest.raises(InvalidStatusTransitionError):
         service.cancel_shipment(load151.load_id, "internal")
     retrieve_output = service.get_shipment(load151.load_id)
-    assert retrieve_output.load_id in service.loads_db
+    assert repository.exists(retrieve_output.load_id)
     assert retrieve_output.status == current_status
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
 
 # @pytest.mark.parametrize()
-def test_complete_shipment_lifecycle(service, make_shipment):
+def test_complete_shipment_lifecycle(service, repository, make_shipment):
     shipment911 = make_shipment("SHP911", "CUST911", origin="London", destination="Leicester", weight=120)
     load911 = service.create_shipments(shipment911)
     permited_statuses = ["Tendered", "Booked", "Loading", "Picked Up", "Unloading", "Delivered"]
@@ -314,45 +321,47 @@ def test_complete_shipment_lifecycle(service, make_shipment):
         assert stat_update.status == update
     output = service.get_shipment(load911.load_id)
     assert output.status == "Delivered"
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
 
 @pytest.mark.parametrize("current_status", ["Ordered", "Tendered", "Booked"])   
-def test_cancellation_through_update(service, make_shipment, current_status):
+def test_cancellation_through_update(service, make_shipment, repository, current_status):
     shipment777 = make_shipment("SHP777", "CUST777")
     load777 = service.create_shipments(shipment777)
     load777.status = current_status
+    repository.update(load777)
     with pytest.raises(UnauthorizedCancellationError):
         service.update_shipment(load777.load_id, "Cancelled")
     output = service.get_shipment(load777.load_id)
     assert output.status == current_status
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
     
 def test_empty_shipment_storage(service):
     output = service.get_all_shipments()
     assert type(output) is list
     assert output == []
 
-def test_no_shipments_matching_status(service, make_shipment):
+def test_no_shipments_matching_status(service, repository, make_shipment):
     shipment877 = make_shipment("SHP877", "CUST877")
     service.create_shipments(shipment877)
     output = service.get_shipment_by_status("Delivered")
     assert output == []
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
 
-def test_no_shipments_matching_customer(service, make_shipment):
+def test_no_shipments_matching_customer(service, repository, make_shipment):
     shipment001 = make_shipment("SHP001", "CUST001")
     service.create_shipments(shipment001)
     output = service.get_shipments_by_customer("CUST999")
     assert output == []
-    assert len(service.loads_db) == 1    \
+    assert len(repository.get_all()) == 1
     
-def test_cancellation_with_invalid_current_status(service, make_shipment):
+def test_cancellation_with_invalid_current_status(service, repository, make_shipment):
     shipment_final = make_shipment("SHP112", "CUST112")
     load_final = service.create_shipments(shipment_final)
     load_final.status = "Unknown"
+    repository.update(load_final)
     with pytest.raises(InvalidStatusError):
         service.cancel_shipment(load_final.load_id, "internal")
     output = service.get_shipment(load_final.load_id)
     assert output.status == "Unknown"
-    assert len(service.loads_db) == 1
+    assert len(repository.get_all()) == 1
          
